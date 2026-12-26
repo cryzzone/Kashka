@@ -2,7 +2,8 @@ import re
 from engine import reply,canonical
 from dialog import acceptable,repeated
 from grammar import voice
-from language import requested, recent, script
+from language import requested, recent, readable
+from variety import key,retired,fallback,long_word
 
 def select(history,message):
     h=[]
@@ -23,18 +24,27 @@ def select(history,message):
 def answer(tok,model,history,message,lang=None,avoid=(),example=None):
     lang=lang or requested(message)
     history=recent(history,lang)
-    h=select(history,message)
+    h=select([(q,a) for q,a in history if not retired(a)],message)
+    seen={key(a) for a in avoid}
+    if example and (retired(example[1]) or not readable(example[1],lang)):
+        example=None
+    clean=h
     if example:
         h=[example]+h[-3:]
     blocked=[]
-    for turns in (h,h[-1:],[]):
+    for turns in (h,clean,clean[-1:],[]):
         text=reply(tok,model,turns,message,blocked=blocked)
-        if script(text,lang)!=lang:
-            blocked.append(text)
+        if not readable(text,lang):
+            if text.strip():blocked.append(text)
             continue
+        raw=text
         if lang=="ru":
             text=voice(text,message)
-        if (len(canonical(text).split())>=2 or len(canonical(text))>=7) and any(
+        normalized=key(text)
+        if retired(text) or (normalized in seen and (len(normalized.split())>=2 or long_word(normalized))):
+            blocked.append(raw)
+            continue
+        if (len(canonical(text).split())>=2 or long_word(canonical(text))) and any(
                 repeated(text,a) for a in avoid):
             blocked.append(text)
             continue
@@ -45,4 +55,4 @@ def answer(tok,model,history,message,lang=None,avoid=(),example=None):
             return text
         if canonical(text):
             blocked.append(text)
-    return "м?" if lang=="ru" else "hm?"
+    return fallback(lang,[a for _,a in reversed(history)]+list(avoid))

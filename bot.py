@@ -11,6 +11,7 @@ import torch
 
 from engine import load
 from gpt_dialog import answer
+from variety import frequent
 
 
 def question(msg, bot_id):
@@ -62,8 +63,12 @@ class Kashka(discord.Client):
                     await msg.reply("забыла", mention_author=False)
                     return
                 _, history = self.turns.get(key, (0, []))
+                # Compare only the bot's own replies already in this channel's RAM history.
+                previous = [a for (cid, _), (_, turns) in reversed(self.turns.items())
+                            if cid == msg.channel.id for _, a in reversed(turns)]
+                avoid = previous[:40] + frequent(previous)
                 async with msg.channel.typing():
-                    reply = await asyncio.to_thread(answer, *self.model_pair, history, text)
+                    reply = await asyncio.to_thread(answer, *self.model_pair, history, text, avoid=avoid)
                 await msg.reply(reply[:500], mention_author=False, suppress_embeds=True)
                 self.turns[key] = (time.monotonic(), (history + [(text, reply)])[-8:])
                 self.turns.move_to_end(key)
