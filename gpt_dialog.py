@@ -1,0 +1,48 @@
+import re
+from engine import reply,canonical
+from dialog import acceptable,repeated
+from grammar import voice
+from language import requested, recent, script
+
+def select(history,message):
+    h=[]
+    for q,a in history:
+        if not any(repeated(a,old) for _,old in h):
+            h.append((q,a))
+    if re.match(r"^(?:(?:ну |ладно |так )*(?:сменим тему|другая тема|забудь|кстати|теперь про|я (?:пош[её]л|пошла|иду) спать|всем пока|спокойной ночи))\b",canonical(message)):
+        return []
+    def roots(s):
+        return {w[:4] for w in canonical(s).split() if len(w)>=5 and
+                w not in {"почему","расскажи","какой","какая","какие","кашка","сейчас","давай","скажи"}}
+    keys=roots(message)
+    for pair in reversed(h[:-4]):
+        if keys & roots(" ".join(pair)):
+            return [pair]+h[-3:]
+    return h[-4:]
+
+def answer(tok,model,history,message,lang=None,avoid=(),example=None):
+    lang=lang or requested(message)
+    history=recent(history,lang)
+    h=select(history,message)
+    if example:
+        h=[example]+h[-3:]
+    blocked=[]
+    for turns in (h,h[-1:],[]):
+        text=reply(tok,model,turns,message,blocked=blocked)
+        if script(text,lang)!=lang:
+            blocked.append(text)
+            continue
+        if lang=="ru":
+            text=voice(text,message)
+        if (len(canonical(text).split())>=2 or len(canonical(text))>=7) and any(
+                repeated(text,a) for a in avoid):
+            blocked.append(text)
+            continue
+        if example and repeated(text,example[1]):
+            blocked.append(text)
+            continue
+        if acceptable(text,history[-8:],message) and not re.search(r"https?://|<\||@\w",text):
+            return text
+        if canonical(text):
+            blocked.append(text)
+    return "м?" if lang=="ru" else "hm?"
