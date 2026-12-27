@@ -1,6 +1,6 @@
 import argparse
 import asyncio
-import getpass
+from setup_kashka import settings, ensure_model
 import os
 import re
 import time
@@ -87,16 +87,17 @@ def main():
     parser.add_argument("--test", action="store_true", help="проверка без Discord")
     args = parser.parse_args()
     torch.set_num_threads(min(4, os.cpu_count() or 1))
+    try:
+        if not args.test:
+            token, channels = settings()
+        ensure_model()
+    except UnicodeError:
+        raise SystemExit("Сохрани config.txt в кодировке UTF-8.") from None
+    except OSError as exc:
+        raise SystemExit(f"Ошибка установки ({type(exc).__name__}). Проверь интернет, свободное место и права на папку. См. README.md.") from None
     if args.test:
         print("Кашка —", answer(*load(), [], "привет, как дела?"))
         return
-    raw = os.getenv("KASHKA_CHANNELS") or input("ID каналов через запятую > ")
-    if not re.fullmatch(r"\s*[1-9][0-9]{15,19}(?:\s*,\s*[1-9][0-9]{15,19})*\s*", raw):
-        raise SystemExit("Нужны числовые ID текстовых каналов.")
-    channels = {int(value) for value in raw.split(",")}
-    token = (os.getenv("DISCORD_TOKEN") or getpass.getpass("Bot Token (ввод скрыт) > ")).strip()
-    if not token:
-        raise SystemExit("Пустой токен.")
     print("Загружаю Кашку…")
     try:
         Kashka(channels, load()).run(token)

@@ -5,3 +5,8 @@ __pycache__/
 *.sqlite*
 *.token
 *token.txt
+
+/config.txt
+/config.txt.*
+/model/*.part
+/model/*.bak
