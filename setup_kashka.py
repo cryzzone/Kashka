@@ -2,16 +2,18 @@ import hashlib
 import os
 from pathlib import Path
 import re
-import tempfile
-from urllib.request import urlopen
+from http.client import HTTPException
+from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parent
 SETTINGS = ROOT / "config.txt"
 MODEL = ROOT / "model" / "model.safetensors"
 SIZE = 1423517184
 SHA = "7455eeb6b1e9ac856a68a308afbf5f6ace0ed2daa32c8418dfc037b61eae2be8"
-URL = ("https://media.githubusercontent.com/media/cryzzone/Kashka/"
+HF_URL = "https://huggingface.co/Abebebobo/Kashka/resolve/main/model/model.safetensors?download=true"
+GITHUB_URL = ("https://media.githubusercontent.com/media/cryzzone/Kashka/"
        "b424f2ba38e5129ea97ad9829b63dc25eba37318/model/model.safetensors")
+SOURCES = (("Hugging Face", HF_URL), ("GitHub", GITHUB_URL))
 TEMPLATE = """# Настройки Кашки. Не отправляй этот файл другим людям!
 # Вставь Bot Token после знака = без кавычек, в одну строку.
 DISCORD_TOKEN=
@@ -63,6 +65,65 @@ def valid(path):
         return hashlib.file_digest(file,"sha256").hexdigest() == SHA
 
 
+class DownloadError(Exception):
+    pass
+
+
+def download(url, part):
+    offset = part.stat().st_size if part.exists() else 0
+    headers = {"Range": f"bytes={offset}-"} if offset else {}
+    try:
+        response = urlopen(Request(url, headers=headers), timeout=60)
+    except (OSError, HTTPException) as exc:
+        raise DownloadError(f"HTTP {exc.code}" if hasattr(exc, "code") else type(exc).__name__) from exc
+
+    with response:
+        if response.status == 200:
+            offset = 0  # Server ignored Range. Never append a full response.
+        elif (response.status != 206 or not offset or
+              response.headers.get("Content-Range") != f"bytes {offset}-{SIZE-1}/{SIZE}"):
+            raise DownloadError("неожиданный диапазон данных")
+        if response.headers.get("Content-Length", str(SIZE-offset)) != str(SIZE-offset):
+            raise DownloadError("неверный размер ответа")
+        if offset:
+            print(f"Продолжаю с {offset*100//SIZE}%", flush=True)
+        with part.open("ab" if offset else "wb") as out:
+            size = offset
+            while size < SIZE:
+                try:
+                    chunk = response.read(min(2**20, SIZE-size))
+                except (OSError, HTTPException) as exc:
+                    raise DownloadError(type(exc).__name__) from exc
+                if not chunk:
+                    raise DownloadError("загрузка прервалась")
+                size += len(chunk)
+                out.write(chunk)
+                if size // (16*2**20) != (size-len(chunk)) // (16*2**20):
+                    print(f"\rЗагрузка {size*100//SIZE}%", end="", flush=True)
+
+
+def fetch_model(part):
+    if part.exists() and part.stat().st_size >= SIZE:
+        if valid(part):
+            return
+        part.unlink()
+    for name, url in SOURCES:
+        print(f"Загружаю модель (1,42 ГБ). Источник — {name}. Не закрывай окно.", flush=True)
+        try:
+            download(url, part)
+        except DownloadError as exc:
+            print(f"\n{name} — {exc}.", flush=True)
+            continue
+        if valid(part):
+            return
+        part.unlink()
+        print(f"\n{name} — не совпадает SHA-256. Файл отклонён.", flush=True)
+    raise SystemExit(
+        "Не удалось получить веса с Hugging Face и GitHub. Повтори запуск для докачки "
+        "или скачай файл вручную и замени model/model.safetensors.\n" + HF_URL
+    )
+
+
 def ensure_model():
     print("Проверяю файл модели…",flush=True)
     if valid(MODEL):
@@ -77,29 +138,12 @@ def ensure_model():
             backup = MODEL.with_suffix(".safetensors.bak")
             if backup.exists():
                 raise SystemExit("Модель повреждена. Перемести старый файл model.safetensors.bak из model и повтори запуск.")
-    print("Загружаю модель с GitHub (1,42 ГБ). Не закрывай окно.",flush=True)
-    tmp = None
-    try:
-        with urlopen(URL, timeout=60) as response, tempfile.NamedTemporaryFile(
-                dir=MODEL.parent, suffix=".part", delete=False) as out:
-            tmp = Path(out.name)
-            size = 0
-            while chunk := response.read(2**20):
-                size += len(chunk)
-                if size > SIZE:
-                    raise SystemExit("Размер скачанной модели не совпадает. Запуск отменён.")
-                out.write(chunk)
-                if size % (16*2**20) == 0:
-                    print(f"\rЗагрузка {size*100//SIZE}%",end="",flush=True)
-        if not valid(tmp):
-            raise SystemExit("Проверка скачанной модели не пройдена. Повтори запуск или скачай файл по ссылке из README.")
-        if backup is not None:
-            MODEL.rename(backup)
-        tmp.replace(MODEL)
-        print("\rМодель готова. 100%")
-    finally:
-        if tmp is not None:
-            tmp.unlink(missing_ok=True)
+    part = MODEL.with_suffix(".safetensors.part")
+    fetch_model(part)
+    if backup is not None:
+        MODEL.rename(backup)
+    part.replace(MODEL)
+    print("\rМодель готова. 100%")
 
 if __name__ == "__main__":
     import subprocess
