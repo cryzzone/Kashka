@@ -10,3 +10,4 @@ __pycache__/
 /config.txt.*
 /model/*.part
 /model/*.bak
+/.kashka-linux/

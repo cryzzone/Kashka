@@ -27,6 +27,9 @@ def settings():
     if not SETTINGS.exists() and not all(os.getenv(k) for k in ("DISCORD_TOKEN","KASHKA_CHANNELS")):
         with SETTINGS.open("x", encoding="utf-8-sig") as file:
             file.write(TEMPLATE)
+        if os.name != "nt":
+            print("Создан config.txt. Заполни DISCORD_TOKEN и KASHKA_CHANNELS, сохрани и снова выполни bash start.sh.")
+            raise SystemExit(0)
         if os.name == "nt":
             print("Заполни config.txt и сохрани его. Не показывай токен другим людям.")
             try:
